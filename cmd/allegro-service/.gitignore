@@ -1,0 +1,5 @@
+# A solved Chrome profile is a live session credential, and a big binary tree.
+# README tells you to seed one with `solve.py --profile ./profile`, so keep the
+# obvious landing spots out of git.
+profile/
+profile-*/

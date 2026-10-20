@@ -1,0 +1,23 @@
+Name: allegro-service
+
+Postgres:
+  DSN: ${POSTGRES_DSN}
+
+RabbitMQ:
+  URL: ${RABBITMQ_URL}
+  Exchange: crawl
+
+Allegro:
+  Python: ${ALLEGRO_PYTHON}
+  Script: crawler/fetch.py
+  # A Chrome profile that has solved DataDome once. Seed with:
+  #   python crawler/solve.py --profile ./profile
+  ProfileDir: ${ALLEGRO_PROFILE_DIR}
+  # Optional. DataDome was measured not to care about the IP (a Tokyo
+  # datacenter proxy returned a full page), so leave empty unless egress
+  # policy requires otherwise.
+  Proxy: ${ALLEGRO_PROXY}
+  # false only on a desktop you are debugging on. Headless Chrome is blocked
+  # by DataDome even with a valid session, so a server needs the xvfb display.
+  Xvfb: false
+  TimeoutSeconds: 300

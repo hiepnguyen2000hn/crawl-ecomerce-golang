@@ -1,0 +1,19 @@
+Name: allegro-service
+
+Postgres:
+  DSN: ${POSTGRES_DSN}
+
+RabbitMQ:
+  URL: ${RABBITMQ_URL}
+  Exchange: crawl
+
+Allegro:
+  Python: python3
+  Script: /app/crawler/fetch.py
+  # Mount the solved profile here as a volume. It is state: do not bake it into
+  # the image, and do not let two replicas share it -- Chrome locks a profile
+  # directory, and the session itself is tied to that one directory.
+  ProfileDir: /var/lib/allegro/profile
+  Proxy: ${ALLEGRO_PROXY}
+  Xvfb: true
+  TimeoutSeconds: 300

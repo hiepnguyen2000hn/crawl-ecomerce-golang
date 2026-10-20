@@ -273,6 +273,39 @@ curl -X POST localhost:8888/jobs/reddit-api \
 
 ---
 
+## 10. allegro-service — Allegro.pl Listing
+
+- **Crawl gì:** toàn bộ product card trên một trang listing `allegro.pl` (giá, tên, rating, số lượt mua, Super Sprzedawca, Smart, thời gian giao).
+- **Tool/API dùng:** **không dùng API bên thứ ba.** Tự drive Google Chrome thật qua Playwright — script tại [`cmd/allegro-service/crawler`](../cmd/allegro-service/crawler).
+- **Cơ chế:** `allegro.jobs` nhận `{job_id, url}` → service gọi `crawler/fetch.py` (1 process mỗi job) → bóc card bằng `aria-label` → lưu `allegro_raw` → publish `crawl.completed.allegro`.
+- **Bảng lưu:** `allegro_raw` (`db/migrations/000011_allegro.up.sql`).
+- **Khác mọi service còn lại, và cả hai điểm là bắt buộc chứ không phải lựa chọn:**
+  - **Service này có state.** Allegro nằm sau DataDome, chỉ phục vụ phiên **đã từng giải challenge**, và trạng thái đó **chỉ sống trong thư mục profile Chrome** — không export được thành file; `storage_state` kèm đúng cookie `datadome` vẫn bị chặn. Phải giải captcha bằng tay một lần (`crawler/solve.py`) rồi mount thư mục profile làm volume. Cookie hạn ~1 năm.
+  - **Không chạy headless được.** Cùng profile, cùng IP: headed pass, headless bị chặn. Trên server phải bọc `xvfb-run`.
+  - Ngược lại, **IP không quan trọng** (proxy datacenter Tokyo vẫn ra đủ data) và **không cần GPU** — nên VPS thường là đủ, không cần proxy residential.
+  - Consumer cố ý **không set `Concurrency`**: Chrome không mở một profile dir hai lần, và mỗi worker song song tốn thêm một lần giải captcha bằng tay.
+- **Request mẫu** (chưa có route trên api-gateway, hiện publish trực tiếp vào queue `allegro.jobs`):
+
+```json
+{ "job_id": "<uuid>", "url": "https://allegro.pl/listing?string=laptop" }
+```
+
+- **Dữ liệu mẫu (1 row trong `allegro_raw`):**
+
+| cột | giá trị mẫu |
+|---|---|
+| `offer_id` | `17118603300` |
+| `title` | `Laptop Lenovo V15 G4 15,6 " AMD Ryzen 5 16 GB / 512 GB czarny` |
+| `price` | `2399` |
+| `price_with_delivery` | `2409.49` |
+| `currency` | `PLN` |
+| `rating` | `4.83` |
+| `reviews_count` | `113` |
+
+Bằng chứng đo được (cái gì ảnh hưởng, cái gì không) xem [README của service](../cmd/allegro-service/README.md).
+
+---
+
 ## Tổng hợp nguồn dữ liệu
 
 | Service | Nguồn crawl | Tool/API | Bảng lưu |
@@ -286,3 +319,4 @@ curl -X POST localhost:8888/jobs/reddit-api \
 | product-extractor-service | Landing page của ad Facebook | crawl4ai-service + OpenRouter LLM | `products` |
 | niche-research-service | Google Trends (theo nhiều quốc gia) | SerpApi + OpenRouter LLM | `niche_sessions` |
 | ai-service | (không crawl) tóm tắt insight từ `trend_raw`/`fbads_raw` | OpenRouter LLM | `ai_results` |
+| allegro-service | Allegro.pl listing | Chrome thật + Playwright (profile đã giải captcha, xvfb) | `allegro_raw` |
