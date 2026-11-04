@@ -21,12 +21,19 @@ WORKDIR /app
 # captcha_solver.py imports ultralytics, which pulls ~3GB of nvidia-cuda wheels
 # from PyPI by default. Install CPU-only torch from the pytorch index first so
 # the ultralytics install below finds the dependency already satisfied.
+#
+# ultralytics also depends on opencv-python, which unpacks over the same cv2/
+# directory as opencv-python-headless and wins. That build links libGL.so.1,
+# absent from python:3.12-slim, so `import cv2` dies. Both are removed and only
+# headless is reinstalled -- installing headless alongside is not enough.
 RUN python3 -m venv /app/venv && \
     /app/venv/bin/pip install --no-cache-dir --upgrade pip && \
     /app/venv/bin/pip install --no-cache-dir \
       --index-url https://download.pytorch.org/whl/cpu torch torchvision && \
     /app/venv/bin/pip install --no-cache-dir \
-      "camoufox[geoip]" ultralytics opencv-python-headless onnxruntime python-dotenv
+      "camoufox[geoip]" ultralytics onnxruntime python-dotenv && \
+    /app/venv/bin/pip uninstall -y opencv-python opencv-python-headless && \
+    /app/venv/bin/pip install --no-cache-dir --force-reinstall opencv-python-headless
 
 ENV PATH="/app/venv/bin:$PATH"
 
