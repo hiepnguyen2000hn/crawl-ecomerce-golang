@@ -14,9 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY --from=build /out/allegro-service /usr/local/bin/allegro-service
 COPY cmd/allegro-service/etc /etc/allegro-service
-COPY cmd/allegro-service/crawler /app/crawler
 
-# Setup Python venv and install dependencies
+# Setup Python venv and install dependencies (without copying crawler)
 RUN python3 -m venv /app/venv && \
     /app/venv/bin/pip install --no-cache-dir --upgrade pip && \
     /app/venv/bin/pip install --no-cache-dir \
