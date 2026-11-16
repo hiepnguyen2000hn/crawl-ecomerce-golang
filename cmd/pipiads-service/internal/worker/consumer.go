@@ -14,13 +14,17 @@ import (
 )
 
 type JobMessage struct {
-	JobID       string `json:"job_id"`
-	Keyword     string `json:"keyword"`
-	SearchType  int    `json:"search_type,omitempty"`
-	Sort        int    `json:"sort,omitempty"`
-	SortType    string `json:"sort_type,omitempty"`
-	CurrentPage int    `json:"current_page,omitempty"`
-	PageSize    int    `json:"page_size,omitempty"`
+	JobID       string   `json:"job_id"`
+	Keyword     string   `json:"keyword"`
+	Country     string   `json:"country,omitempty"`
+	Countries   []string `json:"countries,omitempty"`
+	Language    string   `json:"language,omitempty"`
+	Languages   []string `json:"languages,omitempty"`
+	SearchType  int      `json:"search_type,omitempty"`
+	Sort        int      `json:"sort,omitempty"`
+	SortType    string   `json:"sort_type,omitempty"`
+	CurrentPage int      `json:"current_page,omitempty"`
+	PageSize    int      `json:"page_size,omitempty"`
 }
 
 type CompletedMessage struct {
@@ -61,6 +65,10 @@ func (c *Consumer) HandleMessage(body []byte) error {
 
 		searchReq := pipiads.SearchRequest{
 			Keyword:     msg.Keyword,
+			Country:     msg.Country,
+			Countries:   msg.Countries,
+			Language:    msg.Language,
+			Languages:   msg.Languages,
 			SearchType:  msg.SearchType,
 			Sort:        msg.Sort,
 			SortType:    msg.SortType,
@@ -114,11 +122,11 @@ func (c *Consumer) HandleMessage(body []byte) error {
 			INSERT INTO pipiads_ads (
 				job_id, video_id, ad_id, keyword, title, description, app_name, advertiser_name,
 				platform, play_count, digg_count, comment_count, share_count,
-				cover_url, video_url, landing_page_url, first_seen_at, last_seen_at, raw
+				cover_url, video_url, landing_page_url, country, first_seen_at, last_seen_at, raw
 			) VALUES (
 				$1, $2, $3, $4, $5, $6, $7, $8,
 				$9, $10, $11, $12, $13,
-				$14, $15, $16, $17, $18, $19
+				$14, $15, $16, $17, $18, $19, $20
 			)
 		`)
 		if err != nil {
@@ -131,10 +139,14 @@ func (c *Consumer) HandleMessage(body []byte) error {
 			if brand == "" {
 				brand = ad.AppName
 			}
+			country := ""
+			if len(ad.FetchRegion) > 0 {
+				country = ad.FetchRegion[0]
+			}
 			_, _ = stmt.ExecContext(ctx,
 				msg.JobID, ad.VideoID, ad.AdID, msg.Keyword, ad.Title, ad.Description, ad.AppName, brand,
 				ad.Platform, ad.PlayCount, ad.DiggCount, ad.CommentCount, ad.ShareCount,
-				ad.CoverURL, ad.VideoURL, ad.LandingPageURL, ad.FirstTime, ad.LastTime, ad.Raw,
+				ad.CoverURL, ad.VideoURL, ad.LandingPageURL, country, ad.FirstTime, ad.LastTime, ad.Raw,
 			)
 		}
 
