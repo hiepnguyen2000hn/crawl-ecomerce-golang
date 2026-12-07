@@ -21,6 +21,7 @@ Exit codes (contract with Go `crawler.Subprocess`):
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import platform
@@ -834,12 +835,14 @@ def main() -> int:
 
     json.dump(
         {"url": target_url, "bytes": last_html_bytes, "offers": all_offers},
-        sys.stdout,
+        sys.__stdout__,
         ensure_ascii=False,
     )
-    sys.stdout.write("\n")
+    sys.__stdout__.write("\n")
     return EXIT_OK
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Browser/model libraries may print progress on stdout; reserve it for JSON.
+    with contextlib.redirect_stdout(sys.stderr):
+        sys.exit(main())
