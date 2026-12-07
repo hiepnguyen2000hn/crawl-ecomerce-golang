@@ -507,22 +507,10 @@ def solve_datadome_captcha(page: Any, detector: YOLO26CaptchaDetector, max_attem
                 const canvas = document.querySelector('canvas, #captcha-bg, .captcha-bg, [id*="puzzle"], [class*="puzzle"]');
                 const canvasRect = canvas ? canvas.getBoundingClientRect() : null;
 
-                const allEls = Array.from(document.querySelectorAll('*'));
-                let handle = document.querySelector('#slider-handle, .sliderTarget, .slider');
-                let track = document.querySelector('.sliderContainer, .slider-track, #captcha-container');
-
-                if (!handle) {
-                    for (const el of allEls) {
-                        const r = el.getBoundingClientRect();
-                        if (r.width >= 36 && r.width <= 90 && r.height >= 28 && r.height <= 65 && r.left > 10 && r.left < window.innerWidth / 2) {
-                            const bg = window.getComputedStyle(el).backgroundColor || '';
-                            if (bg.includes('255, 90, 0') || bg.includes('255, 80') || bg.includes('245') || el.querySelector('svg, i')) {
-                                handle = el;
-                                break;
-                            }
-                        }
-                    }
-                }
+                // .sliderTarget is the destination, not the draggable handle.
+                let handle = document.querySelector('#slider-handle') || document.querySelector('.slider');
+                let track = handle && handle.closest('.sliderContainer, .slider-track');
+                let target = track && track.querySelector('.sliderTarget');
 
                 if (handle && !track) {
                     let p = handle.parentElement;
@@ -542,6 +530,7 @@ def solve_datadome_captcha(page: Any, detector: YOLO26CaptchaDetector, max_attem
                     canvasRect: canvasRect ? {x: canvasRect.x, y: canvasRect.y, width: canvasRect.width, height: canvasRect.height} : null,
                     handleRect: handle ? (() => { const r = handle.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height}; })() : null,
                     trackRect: track ? (() => { const r = track.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height}; })() : null,
+                    targetRect: target ? (() => { const r = target.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height}; })() : null,
                 };
             }"""
             )
@@ -566,9 +555,11 @@ def solve_datadome_captcha(page: Any, detector: YOLO26CaptchaDetector, max_attem
 
         handle_rect = dom_info.get("handleRect")
         track_rect = dom_info.get("trackRect")
+        target_rect = dom_info.get("targetRect")
         canvas_rect = dom_info.get("canvasRect")
 
         if not handle_rect:
+            print(f"(captcha attempt {attempt}: slider handle not ready)", file=sys.stderr)
             continue
 
         start_x = frame_offset_x + handle_rect["x"] + handle_rect["width"] / 2.0
@@ -595,6 +586,9 @@ def solve_datadome_captcha(page: Any, detector: YOLO26CaptchaDetector, max_attem
             piece_init_offset_x = max(0.0, (handle_rect["x"] + handle_rect["width"] / 2.0) - canvas_rect["x"])
             distance_x = gap_center_css_x - piece_init_offset_x
             mode = f"puzzle_{detection.method}"
+        elif target_rect:
+            distance_x = target_rect["x"] + target_rect["width"] / 2.0 - (handle_rect["x"] + handle_rect["width"] / 2.0)
+            mode = "target"
         elif track_rect:
             distance_x = (track_rect["x"] + track_rect["width"] - handle_rect["width"] / 2.0) - (
                 handle_rect["x"] + handle_rect["width"] / 2.0
@@ -604,6 +598,7 @@ def solve_datadome_captcha(page: Any, detector: YOLO26CaptchaDetector, max_attem
             distance_x = 210.0
             mode = f"default_{detection.method}"
 
+        print(f"(captcha attempt {attempt}: drag from {start_x:.0f},{start_y:.0f} by {distance_x:.0f}px; mode={mode})", file=sys.stderr)
         drag_ms = drag_slider(
             page=page,
             start_x=start_x,
