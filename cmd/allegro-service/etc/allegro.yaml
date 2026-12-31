@@ -7,8 +7,8 @@ RabbitMQ:
   Exchange: crawl
   Concurrency: 1
 Allegro:
-  Python: /home/hiepnv/code/crawl-ecomerce-golang/scripts/camoufox-yolo-captcha/.venv/bin/python
-  Script: cmd/allegro-service/crawler/fetch.py
+  Python: /home/hiepnv/code/crawl-ecomerce-golang/scripts/webskrap/.venv/bin/python
+  Script: cmd/allegro-service/crawler/fetch_webskrap.py
   Proxy: ${ALLEGRO_PROXY}
   ProxyFile: ${ALLEGRO_PROXY_FILE}
   Xvfb: false

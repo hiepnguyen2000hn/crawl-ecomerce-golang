@@ -8,7 +8,7 @@ RabbitMQ:
   Concurrency: 1
 Allegro:
   Python: /app/venv/bin/python
-  Script: /app/cmd/allegro-service/crawler/fetch.py
+  Script: /app/cmd/allegro-service/crawler/fetch_webskrap.py
   Proxy: ${ALLEGRO_PROXY}
   ProxyFile: ${ALLEGRO_PROXY_FILE}
   Xvfb: false

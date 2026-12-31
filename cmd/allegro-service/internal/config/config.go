@@ -13,8 +13,8 @@ type Config struct {
 		Concurrency int `json:",default=1"`
 	}
 	Allegro struct {
-		Python         string `json:",default=/home/hiepnv/code/crawl-ecomerce-golang/scripts/camoufox-yolo-captcha/.venv/bin/python"`
-		Script         string `json:",default=cmd/allegro-service/crawler/fetch.py"`
+		Python         string `json:",default=/home/hiepnv/code/crawl-ecomerce-golang/scripts/webskrap/.venv/bin/python"`
+		Script         string `json:",default=cmd/allegro-service/crawler/fetch_webskrap.py"`
 		ProfileDir     string `json:",optional"`
 		Proxy          string `json:",optional"`
 		ProxyFile      string `json:",optional"`

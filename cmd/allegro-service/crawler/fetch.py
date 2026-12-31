@@ -43,6 +43,16 @@ import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 from camoufox.sync_api import Camoufox  # noqa: E402
 from captcha_solver import YOLO26CaptchaDetector, drag_slider  # noqa: E402
+from puzzle_solver import PuzzleSolver, PuzzleMatchError, drag_distance  # noqa: E402
+
+# The file is also loaded by diagnostic scripts via importlib.
+CRAWLER_DIR = str(Path(__file__).resolve().parent)
+if CRAWLER_DIR not in sys.path:
+    sys.path.insert(0, CRAWLER_DIR)
+from allegro_dom import (CONSENT_SELECTORS, EXTRACT_JS, COMMENTS_JS, MORE_REVIEWS_SELECTORS,
+                         comment_targets, select_top_comments, build_page_url)
+from allegro_proxy import (parse_proxy_line, load_proxies, webshare_proxies_from_json,
+                           fetch_webshare_proxies, build_proxy)
 
 BLOCK_MARKERS = (
     "captcha-delivery.com",
@@ -52,287 +62,8 @@ BLOCK_MARKERS = (
 )
 
 # Webshare-style proxy line: "host:port:user:pass" with an optional leading index.
-_PROXY_LINE_RE = re.compile(
-    r"^\s*(?:\d+\s+)?(?P<host>[^:\s]+):(?P<port>\d+):(?P<user>[^:\s]+):(?P<pw>[^:\s]+)\s*$"
-)
 MIN_LISTING_BYTES = 200_000
 EXIT_OK, EXIT_CHALLENGED, EXIT_EMPTY, EXIT_USAGE = 0, 2, 3, 4
-
-CONSENT_SELECTORS = (
-    '[data-role="accept-consent"]',
-    'button[data-role="accept-consent"]',
-    'button:has-text("OK, zgadzam się")',
-    'button:has-text("Przejdź do serwisu")',
-)
-
-EXTRACT_JS = r"""
-() => {
-  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
-  const money = (s) => {
-    if (!s) return null;
-    const m = clean(s).match(/(\d[\d  .]*,\d{2}|\d[\d  .]*)\s*(?:zł|PLN)/);
-    if (!m) return null;
-    const v = parseFloat(m[1].replace(/[  .]/g, '').replace(',', '.'));
-    return Number.isFinite(v) ? v : null;
-  };
-  const aria = (card, re) =>
-    Array.from(card.querySelectorAll('[aria-label]'))
-      .map((e) => e.getAttribute('aria-label'))
-      .find((l) => re.test(l)) || null;
-
-  const KNOWN_BRANDS = [
-    'Apple', 'Lenovo', 'HP', 'Dell', 'ASUS', 'Acer', 'MSI', 'Samsung', 'Huawei',
-    'Xiaomi', 'Microsoft', 'LG', 'Gigabyte', 'Razer', 'Toshiba', 'Fujitsu',
-    'Medion', 'Chuwi', 'Getac', 'Panasonic', 'Sony', 'Honor', 'Realme', 'Oppo',
-    'Vivo', 'Motorola', 'Nokia', 'Garmin', 'Bose', 'JBL', 'Sony', 'Philips',
-    'Bosch', 'Makita', 'DeWalt', 'Dyson', 'Karcher', 'Logitech', 'SteelSeries'
-  ];
-
-  const parseBrandAndModel = (title, specs) => {
-    let brand = specs['Marka'] || specs['Producent'] || null;
-    let model = specs['Model'] || specs['Kod producenta'] || specs['Seria'] || null;
-
-    if (title) {
-      // Remove leading generic category words in Polish
-      const stripped = title
-        .replace(/^(Laptop\s+biznesowy|Laptop\s+gamingowy|Laptop\s+2w1|Laptop\s+dotykowy|Laptop|Ultrabook|Notebook|Smartfon|Telefon|Tablet|Monitor|Komputer)\s+/i, '')
-        .trim();
-
-      if (!brand) {
-        for (const kb of KNOWN_BRANDS) {
-          const re = new RegExp('\\b' + kb + '\\b', 'i');
-          if (re.test(stripped) || re.test(title)) {
-            brand = kb;
-            break;
-          }
-        }
-      }
-      if (!brand) {
-        const firstToken = stripped.split(/\s+/)[0];
-        if (firstToken && /^[A-Za-zÀ-ž0-9-]{2,20}$/.test(firstToken) && !/^\d/.test(firstToken)) {
-          brand = firstToken;
-        }
-      }
-
-      if (!model && brand) {
-        const idx = stripped.toLowerCase().indexOf(brand.toLowerCase());
-        if (idx !== -1) {
-          const afterBrand = stripped.slice(idx + brand.length).trim();
-          // Capture model tokens up to screen size (e.g. 15,6" / 14") or CPU/RAM specs
-          const mMatch = afterBrand.match(/^([A-Za-z0-9][A-Za-z0-9\s.-]{1,28}?)(?=\s+(?:\d{1,2}[,.]\d|\d{1,2}\s*["']|Intel|AMD|Ryzen|Core|Celeron|Pentium|Apple\s+M|\d+\s*GB|FHD|IPS|SSD|Windows|dotykowy))/i);
-          if (mMatch && clean(mMatch[1])) {
-            model = clean(mMatch[1]);
-          } else {
-            const words = afterBrand.split(/\s+/).slice(0, 3).join(' ');
-            if (words) model = words;
-          }
-        }
-      }
-    }
-    return { brand, model };
-  };
-
-  const cards = Array.from(document.querySelectorAll('article'))
-    .filter((a) => a.querySelector('a[href*="/produkt/"], a[href*="/oferta/"]'));
-
-  return cards.map((card, i) => {
-    const link = card.querySelector('a[href*="/produkt/"], a[href*="/oferta/"]');
-    const raw = link ? link.href : null;
-    let url = null, productId = null, offerId = null;
-    if (raw) {
-      const u = new URL(raw);
-      offerId = u.searchParams.get('offerId');
-      url = u.origin + u.pathname;
-      const idm = u.pathname.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/);
-      productId = idm ? idm[1] : null;
-    }
-
-    const h = card.querySelector('h2, h3');
-    const imgs = Array.from(card.querySelectorAll('img'));
-    const productImg = imgs.find((im) => im.src && /allegroimg\.com\/s\d+\//.test(im.src)) || imgs[0] || null;
-    const imageUrl = productImg ? productImg.src : null;
-    const title = clean(h ? h.innerText : '') || (productImg ? clean(productImg.alt) : null) || null;
-
-    // Extract all <dl><dt>...<dd>... parameter pairs on the card
-    const specs = {};
-    for (const dl of card.querySelectorAll('dl')) {
-      const dts = Array.from(dl.querySelectorAll('dt')).map((e) => clean(e.innerText));
-      const dds = Array.from(dl.querySelectorAll('dd')).map((e) => clean(e.innerText));
-      for (let j = 0; j < Math.min(dts.length, dds.length); j++) {
-        if (dts[j] && dds[j]) {
-          specs[dts[j]] = dds[j];
-        }
-      }
-    }
-
-    const { brand, model } = parseBrandAndModel(title, specs);
-    const condition = specs['Stan'] || null;
-
-    // Seller logotype if present
-    const sellerImg = imgs.find((im) => im.src && im.src.includes('seller-extras') && im.alt);
-    const seller = sellerImg ? clean(sellerImg.alt) : null;
-
-    const priceLabel = aria(card, /aktualna cena/);
-    const withDelivery = Array.from(card.querySelectorAll('p, span, div'))
-      .map((e) => clean(e.textContent))
-      .find((t) => /^\d[\d\s.,]*\s*zł\s+z dostawą$/.test(t)) || null;
-
-    const ratingLabel = aria(card, /na 5/);
-    const rm = ratingLabel ? ratingLabel.match(/([\d,]+)\s*na 5,\s*(\d+)\s*ocen/) : null;
-
-    const boughtLabel = aria(card, /kupiło ostatnio/);
-    const bm = boughtLabel ? boughtLabel.match(/(\d+)/) : null;
-
-    const deliveryLabel = aria(card, /^dostawa/);
-
-    return {
-      position: i + 1,
-      product_id: productId,
-      offer_id: offerId,
-      title,
-      brand,
-      model,
-      condition,
-      seller,
-      url,
-      image_url: imageUrl,
-      price: money(priceLabel),
-      price_with_delivery: money(withDelivery),
-      currency: priceLabel ? 'PLN' : null,
-      rating: rm ? parseFloat(rm[1].replace(',', '.')) : null,
-      review_count: rm ? parseInt(rm[2], 10) : null,
-      bought_recently: bm ? parseInt(bm[1], 10) : null,
-      super_seller: !!aria(card, /Super Sprzedawca/),
-      smart: !!aria(card, /Allegro Smart/),
-      delivery: deliveryLabel ? clean(deliveryLabel.replace(/\s*zobacz szczegóły\s*$/, '')) : null,
-      sponsored: !!aria(card, /Promowane|Reklama/),
-      specs,
-    };
-  });
-}
-"""
-
-
-def select_top_comments(comments: list[dict[str, Any]], max_n: int) -> list[dict[str, Any]]:
-    """Rank reviews by helpful/vote count (missing -> 0), stable, cap at max_n,
-    and stamp 1-based position. Pure, unit-testable (no browser)."""
-    def helpful_key(c: dict[str, Any]) -> float:
-        hc = c.get("helpful_count")
-        return float(hc) if isinstance(hc, (int, float)) else 0.0
-
-    ranked = sorted(comments, key=helpful_key, reverse=True)
-    out: list[dict[str, Any]] = []
-    for i, c in enumerate(ranked[: max(0, max_n)]):
-        item = dict(c)
-        item["position"] = i + 1
-        out.append(item)
-    return out
-
-
-def comment_targets(offers: list[dict[str, Any]], max_products: int) -> list[dict[str, Any]]:
-    """Pick which offers get their comments scraped: those with a product url,
-    capped at max_products. Bounds the comment phase so it cannot run away and
-    jeopardise the already-collected listing data (best-effort guarantee)."""
-    if max_products <= 0:
-        return []
-    out: list[dict[str, Any]] = []
-    for o in offers:
-        if o.get("url"):
-            out.append(o)
-            if len(out) >= max_products:
-                break
-    return out
-
-
-# DOM extraction for product reviews (opinie). Heuristic/resilient: anchors on
-# star-rating labels ("x na 5") and climbs to the smallest block that also holds
-# review text. Selectors confirmed/refined during the implementation spike.
-COMMENTS_JS = r"""
-() => {
-  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
-  const intOf = (s) => { const m = (s || '').match(/\d+/); return m ? parseInt(m[0], 10) : null; };
-
-  const ratingEls = Array.from(document.querySelectorAll('[aria-label*="na 5"]'));
-  const seen = new Set();
-  const reviews = [];
-  for (const rEl of ratingEls) {
-    let node = rEl;
-    for (let hops = 0; hops < 6 && node && node !== document.body; hops++) {
-      node = node.parentElement;
-      if (!node) break;
-      const txt = clean(node.innerText);
-      if (txt.length > 40 && txt.length < 2000) break;
-    }
-    if (!node || seen.has(node)) continue;
-    seen.add(node);
-
-    const label = rEl.getAttribute('aria-label') || '';
-    const rm = label.match(/([\d,]+)\s*na 5/);
-    const rating = rm ? parseFloat(rm[1].replace(',', '.')) : null;
-
-    const full = clean(node.innerText);
-
-    // Skip aggregate rating / CTA widgets that also carry a "x na 5" label but
-    // are not individual reviews.
-    if (/ocen produktu|oceny produktu|Napisz opini|wszystkie opinie|średnia ocena/i.test(full)
-        && !/Treść recenzji|potwierdzona zakupem/i.test(full)) {
-      continue;
-    }
-
-    const confirmed = /potwierdzona zakupem/i.test(full);
-
-    // Strip Allegro UI labels/badges so content holds just the review body.
-    let content = full;
-    content = content.replace(/^.*?Treść recenzji\s*/is, '');
-    content = content.replace(/\s*(Zalety|Plusy|Wady|Minusy)\b.*$/is, '');
-    content = content.replace(/NAJBARDZIEJ POMOCNA/gi, '');
-    content = content.replace(/Opinia potwierdzona zakupem/gi, '');
-    content = clean(content) || full || null;
-
-    // Helpful votes: Allegro renders "Czy ta opinia była pomocna?" with Tak/Nie
-    // buttons carrying counts. Try the combined label first, then a "Tak (n)".
-    let helpful = null;
-    const texts = Array.from(node.querySelectorAll('button, span, a')).map((e) => clean(e.innerText));
-    const combined = texts.find((t) => /(przydatn|pomocn)/i.test(t) && /\d/.test(t));
-    if (combined) {
-      helpful = intOf(combined);
-    } else {
-      const tak = texts.find((t) => /^Tak\b/i.test(t) && /\d/.test(t));
-      if (tak) helpful = intOf(tak);
-    }
-
-    const dm = full.match(/\b(\d{1,2}\s+\p{L}+\s+\d{4}|\d{2}\.\d{2}\.\d{4})\b/u);
-
-    const prosEl = Array.from(node.querySelectorAll('*'))
-      .find((e) => /^(Zalety|Plusy)/i.test(clean(e.innerText)));
-    const consEl = Array.from(node.querySelectorAll('*'))
-      .find((e) => /^(Wady|Minusy)/i.test(clean(e.innerText)));
-
-    const strong = node.querySelector('strong, h3, h4, [class*="author"], [class*="user"]');
-    const author = strong ? clean(strong.innerText) : null;
-
-    reviews.push({
-      author: author || null,
-      rating,
-      content,
-      review_date: dm ? dm[1] : null,
-      confirmed_purchase: confirmed,
-      helpful_count: helpful,
-      pros: prosEl ? clean(prosEl.innerText) : null,
-      cons: consEl ? clean(consEl.innerText) : null,
-    });
-  }
-  return reviews;
-}
-"""
-
-MORE_REVIEWS_SELECTORS = (
-    'button:has-text("Pokaż więcej")',
-    'button:has-text("Pokaż kolejne")',
-    'button:has-text("więcej opinii")',
-    'a:has-text("wszystkie opinie")',
-)
-
 
 def extract_comments_from_product(
     page: Any, product_url: str, max_comments: int, detector: YOLO26CaptchaDetector
@@ -389,89 +120,6 @@ def host_os_name() -> str:
     return "windows"
 
 
-def parse_proxy_line(line: str) -> str | None:
-    """Convert a Webshare "host:port:user:pass" line (optional leading index)
-    into a "http://user:pass@host:port" URL. Returns None for blank/bad lines."""
-    m = _PROXY_LINE_RE.match(line or "")
-    if not m:
-        return None
-    return f"http://{m['user']}:{m['pw']}@{m['host']}:{m['port']}"
-
-
-def load_proxies(path: str) -> list[str]:
-    """Load a Webshare-style proxy list file into proxy URLs, skipping bad
-    lines. Missing/unreadable file -> empty list (crawl proceeds direct)."""
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError:
-        return []
-    out: list[str] = []
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        url = parse_proxy_line(line)
-        if url:
-            out.append(url)
-    return out
-
-
-WEBSHARE_API_URL = "https://proxy.webshare.io/api/v2/proxy/list/?mode=direct&page=1&page_size=100"
-
-
-def webshare_proxies_from_json(data: dict[str, Any]) -> list[str]:
-    """Parse a Webshare `/api/v2/proxy/list/` JSON response into proxy URLs,
-    skipping entries flagged invalid or missing any field. Pure/testable."""
-    out: list[str] = []
-    for r in data.get("results", []) or []:
-        if r.get("valid") is False:
-            continue
-        host = r.get("proxy_address")
-        port = r.get("port")
-        user = r.get("username")
-        pw = r.get("password")
-        if host and port and user and pw:
-            out.append(f"http://{user}:{pw}@{host}:{port}")
-    return out
-
-
-def fetch_webshare_proxies(api_key: str, url: str = WEBSHARE_API_URL, timeout: int = 20) -> list[str]:
-    """Fetch the proxy pool from the Webshare API using an API key. Network
-    failure -> empty list (caller falls back to file/single/direct)."""
-    import urllib.error
-    import urllib.request
-
-    req = urllib.request.Request(url, headers={"Authorization": f"Token {api_key}"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, ValueError) as e:
-        print(f"(webshare api error: {str(e)[:120]})", file=sys.stderr)
-        return []
-    return webshare_proxies_from_json(data)
-
-
-def build_proxy(proxy_url: str) -> dict[str, Any]:
-    """Build a Playwright/Camoufox proxy dict from a proxy URL.
-
-    Firefox ignores credentials embedded in the server URL, so any user:pass
-    must be split out into separate username/password fields. Webshare-style
-    endpoints (http://user:pass@p.webshare.io:80 or socks5://...) are supported;
-    a bare host:port is assumed to be an HTTP proxy.
-    """
-    if "://" not in proxy_url:
-        proxy_url = "http://" + proxy_url
-    parsed = urlparse(proxy_url)
-    server = f"{parsed.scheme}://{parsed.hostname}"
-    if parsed.port:
-        server += f":{parsed.port}"
-    proxy: dict[str, Any] = {"server": server}
-    if parsed.username:
-        proxy["username"] = unquote(parsed.username)
-    if parsed.password:
-        proxy["password"] = unquote(parsed.password)
-    return proxy
-
-
 def is_blocked(html: str) -> bool:
     return any(m in html for m in BLOCK_MARKERS)
 
@@ -485,6 +133,21 @@ def is_slider_captcha_challenge(html: str, page: Any) -> bool:
         if "captcha-delivery.com/captcha/" in frame.url and "t=bv" not in frame.url:
             return True
     return False
+
+
+def slider_viewport_geometry(ctx: Any) -> dict[str, Any]:
+    """Playwright boxes include iframe borders/scrolling/transforms in viewport CSS pixels."""
+    geometry = {}
+    for role, attribute in (
+        ("handleRect", "data-allegro-slider-handle"),
+        ("trackRect", "data-allegro-slider-track"),
+        ("targetRect", "data-allegro-slider-target"),
+        ("canvasRect", "data-allegro-puzzle-background"),
+        ("pieceRect", "data-allegro-puzzle-piece"),
+    ):
+        locator = ctx.locator(f'[{attribute}="1"]').first
+        geometry[role] = locator.bounding_box(timeout=2000) if locator.count() else None
+    return geometry
 
 
 def solve_datadome_captcha(page: Any, detector: YOLO26CaptchaDetector, max_attempts: int = 3) -> dict[str, Any] | None:
@@ -505,11 +168,38 @@ def solve_datadome_captcha(page: Any, detector: YOLO26CaptchaDetector, max_attem
                 if (bodyText.includes('You have been blocked')) {
                     return { hardBlocked: true };
                 }
-                const canvas = document.querySelector('canvas, #captcha-bg, .captcha-bg, [id*="puzzle"], [class*="puzzle"]');
+                const visible = (el) => {
+                    if (!el) return false;
+                    const r = el.getBoundingClientRect();
+                    return r.width >= 8 && r.height >= 8 && getComputedStyle(el).visibility !== 'hidden';
+                };
+                const markerAttrs = ['data-allegro-slider-handle', 'data-allegro-slider-track', 'data-allegro-slider-target', 'data-allegro-puzzle-background', 'data-allegro-puzzle-piece'];
+                for (const attr of markerAttrs) {
+                    document.querySelectorAll(`[${attr}]`).forEach(el => el.removeAttribute(attr));
+                }
+                const explicitBg = Array.from(document.querySelectorAll(
+                    '#captcha-bg, .captcha-bg, #puzzle-background, canvas[id*="background"], img[id*="background"]'
+                )).find(visible);
+                const canvases = Array.from(document.querySelectorAll('canvas')).filter(visible)
+                    .sort((a,b) => b.getBoundingClientRect().width*b.getBoundingClientRect().height-a.getBoundingClientRect().width*a.getBoundingClientRect().height);
+                const canvas = explicitBg || canvases.find(el => {
+                    const r = el.getBoundingClientRect(); return r.width > 100 && r.height > 80;
+                });
                 const canvasRect = canvas ? canvas.getBoundingClientRect() : null;
+                const explicitPiece = Array.from(document.querySelectorAll(
+                    '#captcha-piece, .captcha-piece, #puzzle-piece, .puzzle-piece, .captcha__puzzle-piece, #slider-piece, canvas[id*="piece"], canvas[id*="slice"], img[id*="piece"], img[id*="slice"]'
+                )).find(el => el !== canvas && visible(el));
+                const piece = explicitPiece || (canvasRect && canvases.find(el => {
+                    const r = el.getBoundingClientRect();
+                    return el !== canvas && r.width < canvasRect.width*0.8 && r.height <= canvasRect.height;
+                }));
+                const pieceRect = piece ? piece.getBoundingClientRect() : null;
+                if (canvas) canvas.setAttribute('data-allegro-puzzle-background', '1');
+                if (piece) piece.setAttribute('data-allegro-puzzle-piece', '1');
 
                 // .sliderTarget is the destination, not the draggable handle.
-                let handle = document.querySelector('#slider-handle') || document.querySelector('.slider');
+                let handle = Array.from(document.querySelectorAll('#slider-handle')).find(visible)
+                    || Array.from(document.querySelectorAll('.slider')).find(visible);
                 let track = handle && handle.closest('.sliderContainer, .slider-track');
                 let target = track && track.querySelector('.sliderTarget');
 
@@ -525,10 +215,14 @@ def solve_datadome_captcha(page: Any, detector: YOLO26CaptchaDetector, max_attem
                     }
                 }
 
+                if (handle) handle.setAttribute('data-allegro-slider-handle', '1');
+                if (track) track.setAttribute('data-allegro-slider-track', '1');
+                if (target) target.setAttribute('data-allegro-slider-target', '1');
                 return {
                     hardBlocked: false,
                     hasCanvas: !!(canvasRect && canvasRect.width > 100 && canvasRect.height > 80),
                     canvasRect: canvasRect ? {x: canvasRect.x, y: canvasRect.y, width: canvasRect.width, height: canvasRect.height} : null,
+                    pieceRect: pieceRect ? {x: pieceRect.x, y: pieceRect.y, width: pieceRect.width, height: pieceRect.height} : null,
                     handleRect: handle ? (() => { const r = handle.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height}; })() : null,
                     trackRect: track ? (() => { const r = track.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height}; })() : null,
                     targetRect: target ? (() => { const r = target.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height}; })() : null,
@@ -542,38 +236,48 @@ def solve_datadome_captcha(page: Any, detector: YOLO26CaptchaDetector, max_attem
         if dom_info.get("hardBlocked"):
             return {"solved": False, "reason": "hard_blocked_by_datadome"}
 
-        frame_offset_x = 0.0
-        frame_offset_y = 0.0
-        if target_frame is not None:
-            try:
-                iframe_el = page.locator('iframe[src*="captcha-delivery.com"]').first
-                ib = iframe_el.bounding_box()
-                if ib:
-                    frame_offset_x = ib["x"]
-                    frame_offset_y = ib["y"]
-            except Exception:
-                pass
-
-        handle_rect = dom_info.get("handleRect")
-        track_rect = dom_info.get("trackRect")
-        target_rect = dom_info.get("targetRect")
-        canvas_rect = dom_info.get("canvasRect")
+        try:
+            geometry = slider_viewport_geometry(ctx)
+        except Exception as exc:
+            print(f"(captcha attempt {attempt}: viewport geometry unavailable: {type(exc).__name__})", file=sys.stderr)
+            continue
+        handle_rect = geometry.get("handleRect")
+        track_rect = geometry.get("trackRect")
+        target_rect = geometry.get("targetRect")
+        canvas_rect = geometry.get("canvasRect")
 
         if not handle_rect:
             print(f"(captcha attempt {attempt}: slider handle not ready)", file=sys.stderr)
             continue
 
-        start_x = frame_offset_x + handle_rect["x"] + handle_rect["width"] / 2.0
-        start_y = frame_offset_y + handle_rect["y"] + handle_rect["height"] / 2.0
+        start_x = handle_rect["x"] + handle_rect["width"] / 2.0
+        start_y = handle_rect["y"] + handle_rect["height"] / 2.0
 
-        screenshot_bytes = page.screenshot()
-        detection = detector.detect_from_bytes(screenshot_bytes)
-
-        if dom_info.get("hasCanvas") and canvas_rect:
+        detection = None
+        inference_ms = 0.0
+        piece_rect = geometry.get("pieceRect")
+        if dom_info.get("hasCanvas") and canvas_rect and piece_rect:
+            try:
+                started = time.perf_counter()
+                background_bytes = ctx.locator('[data-allegro-puzzle-background="1"]').first.screenshot(scale="css", timeout=5000)
+                piece_bytes = ctx.locator('[data-allegro-puzzle-piece="1"]').first.screenshot(scale="css", timeout=5000)
+                match = PuzzleSolver().match(background_bytes, piece_bytes,
+                    search_start_x=max(0, piece_rect["x"]-canvas_rect["x"]+2))
+                distance_x = drag_distance(match, canvas_rect, piece_rect, track_rect, handle_rect)
+                inference_ms = (time.perf_counter()-started)*1000
+                mode = match.method
+                print(f"(PuzzleSolver: confidence={match.confidence:.3f}, gap_x={match.x:.1f}, distance={distance_x:.1f}px)", file=sys.stderr)
+            except PuzzleMatchError as exc:
+                print(f"(PuzzleSolver rejected: {exc})", file=sys.stderr)
+                continue
+            except Exception as exc:
+                print(f"(PuzzleSolver image capture failed: {type(exc).__name__})", file=sys.stderr)
+                continue
+        elif dom_info.get("hasCanvas") and canvas_rect:
             clip_bytes = page.screenshot(
                 clip={
-                    "x": frame_offset_x + canvas_rect["x"],
-                    "y": frame_offset_y + canvas_rect["y"],
+                    "x": canvas_rect["x"],
+                    "y": canvas_rect["y"],
                     "width": canvas_rect["width"],
                     "height": canvas_rect["height"],
                 }
@@ -587,29 +291,37 @@ def solve_datadome_captcha(page: Any, detector: YOLO26CaptchaDetector, max_attem
             piece_init_offset_x = max(0.0, (handle_rect["x"] + handle_rect["width"] / 2.0) - canvas_rect["x"])
             distance_x = gap_center_css_x - piece_init_offset_x
             mode = f"puzzle_{detection.method}"
+            inference_ms = detection.inference_ms
         elif target_rect:
+            print("(PuzzleSolver: no background/piece image pair; using DOM target slider)", file=sys.stderr)
             distance_x = target_rect["x"] + target_rect["width"] / 2.0 - (handle_rect["x"] + handle_rect["width"] / 2.0)
             mode = "target"
         elif track_rect:
             distance_x = (track_rect["x"] + track_rect["width"] - handle_rect["width"] / 2.0) - (
                 handle_rect["x"] + handle_rect["width"] / 2.0
             )
-            mode = f"track_{detection.method}"
+            mode = "track_dom"
         else:
-            distance_x = 210.0
-            mode = f"default_{detection.method}"
+            print(f"(captcha attempt {attempt}: no measurable target or track; skipping drag)", file=sys.stderr)
+            continue
 
+        end_rect = target_rect or track_rect
+        distance_y = (end_rect["y"] + end_rect["height"]/2.0 - start_y) if end_rect else 0.0
+        if distance_x <= 1:
+            print(f"(captcha attempt {attempt}: no positive movement; waiting for challenge result)", file=sys.stderr)
+            continue
         print(f"(captcha attempt {attempt}: drag from {start_x:.0f},{start_y:.0f} by {distance_x:.0f}px; mode={mode})", file=sys.stderr)
         drag_ms = drag_slider(
             page=page,
             start_x=start_x,
             start_y=start_y,
             distance_x=distance_x,
-            distance_y=0.0,
-            overshoot_px=2.0,
-            hold_delay_ms=110,
+            distance_y=distance_y,
+            overshoot_px=0.0,
+            hold_delay_ms=0,
         )
 
+        print(f"(captcha attempt {attempt}: drag completed in {drag_ms:.0f}ms)", file=sys.stderr)
         page.wait_for_timeout(3500)
         try:
             html_after = page.content()
@@ -623,7 +335,7 @@ def solve_datadome_captcha(page: Any, detector: YOLO26CaptchaDetector, max_attem
                 "distance_x": round(distance_x, 2),
                 "drag_ms": round(drag_ms, 2),
                 "mode": mode,
-                "inference_ms": round(detection.inference_ms, 2),
+                "inference_ms": round(inference_ms, 2),
             }
 
     return {"solved": False, "attempts": max_attempts}
@@ -641,8 +353,14 @@ def settle_or_solve(page: Any, detector: YOLO26CaptchaDetector, retries: int = 1
         if not is_blocked(html) and len(html) >= MIN_LISTING_BYTES:
             return html, captcha_meta
         if is_slider_captcha_challenge(html, page):
-            print("[!] Interactive DataDome slider captcha detected! Solving with YOLO26 + Camoufox...", file=sys.stderr)
+            print("[!] Interactive slider detected; selecting PuzzleSolver, image detector, or DOM target.", file=sys.stderr)
             captcha_meta = solve_datadome_captcha(page, detector)
+            if captcha_meta and captcha_meta.get("reason") == "hard_blocked_by_datadome":
+                try:
+                    html = page.content()
+                except Exception:
+                    pass
+                return html, captcha_meta
             try:
                 html = page.content()
             except Exception:
@@ -668,16 +386,6 @@ def lazy_scroll(page: Any, steps: int = 6) -> None:
     for _ in range(steps):
         page.mouse.wheel(0, 1300)
         page.wait_for_timeout(350)
-
-
-def build_page_url(base_url: str, page_no: int) -> str:
-    if page_no <= 1:
-        return base_url
-    parsed = urlparse(base_url)
-    qs = parse_qs(parsed.query, keep_blank_values=True)
-    qs["p"] = [str(page_no)]
-    new_query = urlencode(qs, doseq=True)
-    return urlunparse(parsed._replace(query=new_query))
 
 
 def crawl_once(

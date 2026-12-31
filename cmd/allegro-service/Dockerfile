@@ -13,7 +13,7 @@ FROM python:3.12-slim
 # libGL.so.1 (import cv2 fails without it even though opencv-python-headless
 # is also installed).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates \
+      ca-certificates libgbm1 libxkbcommon0 libdrm2 libxshmfence1 libxss1 libxext6 \
       libgl1 libglib2.0-0 \
       libgtk-3-0 libdbus-glib-1-2 libasound2 libx11-xcb1 libxtst6 \
       libxrandr2 libxcomposite1 libxdamage1 libxfixes3 libxcursor1 \
@@ -30,13 +30,14 @@ RUN python3 -m venv /app/venv && \
     /app/venv/bin/pip install --no-cache-dir \
       --index-url https://download.pytorch.org/whl/cpu torch torchvision && \
     /app/venv/bin/pip install --no-cache-dir \
-      "camoufox[geoip]" ultralytics opencv-python-headless onnxruntime python-dotenv
+      "camoufox[geoip]" ultralytics opencv-python-headless onnxruntime python-dotenv "webskrap==4.7.0"
 
 ENV PATH="/app/venv/bin:$PATH"
 
 # Pull the patched Firefox at build time so the first crawl does not stall on
 # an ~80MB download.
 RUN /app/venv/bin/python -m camoufox fetch
+RUN /app/venv/bin/webskrap install
 
 # fetch.py resolves REPO_ROOT as Path(__file__).parents[3] and imports
 # captcha_solver from REPO_ROOT/scripts/camoufox-yolo-captcha. Both paths below

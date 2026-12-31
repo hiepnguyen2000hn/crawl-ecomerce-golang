@@ -195,24 +195,21 @@ def drag_slider(
     if hold_delay_ms > 0:
         page.wait_for_timeout(hold_delay_ms)
 
-    # 2. Nhấn giữ chuột
+    # Keep the button down throughout the timed movement and release on error.
     mouse.down()
-    if hold_delay_ms > 0:
-        page.wait_for_timeout(hold_delay_ms // 2)
-
-    # 3. Di chuyển đến đích (tuỳ chọn nhích nhẹ qua đích rồi kéo lùi lại như người thật)
-    target_x = start_x + distance_x
-    target_y = start_y + distance_y
-    if abs(overshoot_px) > 0.5:
-        mouse.move(target_x + overshoot_px, target_y)
-        page.wait_for_timeout(45)
-
-    mouse.move(target_x, target_y)
-    if hold_delay_ms > 0:
-        page.wait_for_timeout(hold_delay_ms)
-
-    # 4. Nhả chuột
-    mouse.up()
+    try:
+        if hold_delay_ms > 0:
+            page.wait_for_timeout(hold_delay_ms // 2)
+        target_x = start_x + distance_x
+        target_y = start_y + distance_y
+        if abs(overshoot_px) > 0.5:
+            mouse.move(target_x + overshoot_px, target_y)
+            page.wait_for_timeout(45)
+        mouse.move(target_x, target_y)
+        if hold_delay_ms > 0:
+            page.wait_for_timeout(hold_delay_ms)
+    finally:
+        mouse.up()
     return (time.perf_counter() - t0) * 1000.0
 
 

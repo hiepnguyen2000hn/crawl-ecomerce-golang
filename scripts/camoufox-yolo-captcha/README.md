@@ -45,3 +45,29 @@ python3 -m venv .venv
 ```
 
 Kết quả đo đạc chi tiết được lưu tại `benchmark_results.json` và ảnh chụp minh họa lưu tại `debug/trial_01_result.png`.
+
+
+## PuzzleCaptchaSolver OpenCV cho Allegro
+
+Nhánh Allegro có cả ảnh nền và ảnh mảnh ghép dùng `puzzle_solver.PuzzleSolver`, adapter của [vsmutok/PuzzleCaptchaSolver](https://github.com/vsmutok/PuzzleCaptchaSolver). Source upstream và giấy phép MIT được giữ trong `vendor/puzzlecaptcha`; commit được pin tại `vendor/puzzlecaptcha/UPSTREAM.md`. Không cần cài thêm package; sử dụng OpenCV đã có.
+
+Adapter cắt viền/alpha của mảnh ghép, gọi edge detection và template matching của thư viện, kiểm tra confidence tối thiểu 0.55, rồi quy đổi độ dịch chuyển ảnh sang hành trình thanh trượt. Log `mode=puzzlecaptcha_opencv` chứng minh nhánh thư viện đã được sử dụng. Ngưỡng confidence là cấu hình ban đầu, chưa được hiệu chỉnh trên tập CAPTCHA Allegro thực tế.
+
+Nếu chỉ có canvas nền, luồng giữ bộ dò ảnh cũ. Nếu chỉ có thanh trượt và điểm đích, dùng DOM với `mode=target`, ghi rõ không có cặp ảnh. Trang báo `You have been blocked` dừng vòng giải thay vì kéo lặp. Chuyển động chuột dùng Camoufox humanize, không ép thời lượng hoặc chia bước thủ công. GeoIP vẫn được giữ theo cấu hình hiện tại.
+
+Các test ảnh tổng hợp chỉ xác nhận tọa độ và tích hợp, không chứng minh vượt CAPTCHA của website. Test local có cửa sổ browser:
+
+```bash
+DISPLAY=:0 scripts/camoufox-yolo-captcha/.venv/bin/python \
+  cmd/allegro-service/crawler/fetch.py --keyword laptop --pages 1 \
+  --max-items 3 --headed --with-comments --max-comment-products 1
+```
+
+Khi chạy với proxy, truyền proxy/file hoặc nạp `WEBSHARE_API_KEY` vào process. `fetch.py` không tự đọc `.env`.
+
+
+## Dữ liệu kéo tay và tham số theo challenge
+
+Bản ghi thao tác tay chỉ dùng làm dữ liệu đối chiếu. `--replay` của công cụ chẩn đoán là phép thử phát lại có chủ đích, không phải chính sách kéo của service. Luồng thực tế không lấy 1.625 giây, 64 điểm hay độ lệch 12 px của một mẫu làm hằng số.
+
+Tâm tay nắm và điểm đích được đo lại theo viewport mỗi challenge. Độ dịch chuyển Y được suy ra từ tâm đích/track. Nếu không đo được đích/track và không có kết quả ảnh phù hợp, bỏ lượt kéo thay vì dùng khoảng dự phòng 210 px. Không chèn thời gian giữ chuột cố định vào luồng Allegro; chuyển động do Camoufox humanize xử lý.

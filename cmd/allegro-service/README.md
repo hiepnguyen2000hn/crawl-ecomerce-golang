@@ -1,4 +1,8 @@
-# Hướng dẫn tích hợp & vận hành Allegro Service (`Camoufox` + `YOLO26`)
+# Hướng dẫn tích hợp & vận hành Allegro Service
+
+Backend mặc định hiện tại là **WebSkrap 4.7.0 + Chromium**, bật `solve_datadome=True`.
+Xem [hướng dẫn WebSkrap](../../docs/allegro-webskrap.md) để cài đặt, chạy headed và xem kết quả kiểm thử.
+Các phần Camoufox/YOLO26 dưới đây mô tả backend cũ tại `crawler/fetch.py`.
 
 Tài liệu này mô tả chi tiết kiến trúc, luồng dữ liệu, cơ chế vượt DataDome (Camoufox + YOLO26 ONNX), cấu trúc bảng database và cách tích hợp/triển khai **`allegro-service`** trên môi trường Local & VPS.
 
